@@ -15,6 +15,7 @@ Outputs:
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 import joblib
@@ -68,8 +69,8 @@ def lift_at_k(y_true: np.ndarray, y_prob: np.ndarray, k: float = 0.10) -> float:
     if not 0 < k <= 1:
         raise ValueError("k must be between 0 and 1.")
 
-    n_top = max(1, int(len(y_true) * k))
-    ranked_indices = np.argsort(y_prob)[::-1]
+    n_top = max(1, math.ceil(len(y_true) * k))
+    ranked_indices = np.argsort(-np.asarray(y_prob), kind="stable")
     top_indices = ranked_indices[:n_top]
 
     top_churn_rate = y_true[top_indices].mean()
@@ -107,14 +108,9 @@ def build_lift_gain_table(y_true: np.ndarray, y_prob: np.ndarray, n_bins: int = 
     """
     ranked = pd.DataFrame({"y_true": y_true, "y_prob": y_prob}).sort_values(
         "y_prob",
-        ascending=False,
+        ascending=False, kind="stable",
     ).reset_index(drop=True)
-    ranked["bucket"] = pd.qcut(
-        ranked.index + 1,
-        q=n_bins,
-        labels=False,
-        duplicates="drop",
-    ) + 1
+    ranked["bucket"] = np.arange(len(ranked)) * n_bins // len(ranked) + 1
 
     total_positives = max(1, int(ranked["y_true"].sum()))
     baseline_rate = ranked["y_true"].mean()
@@ -248,6 +244,11 @@ def main() -> None:
             "No trained models found.\n"
             "Run this first: python src/train_model.py"
         )
+
+    structural = np.load(PROCESSED_DIR / "X_test_struct.npy")
+    for label, short in [("logistic_regression", "logreg"), ("xgboost", "xgb")]:
+        path = MODELS_DIR / f"model_{short}_struct.joblib"
+        results.append(evaluate_model(label + "_structured", path, structural, y_test))
 
     results_df = pd.DataFrame(results)
     results_df.to_csv(REPORTS_DIR / "model_evaluation.csv", index=False)

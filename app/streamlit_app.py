@@ -33,7 +33,7 @@ def load_artifacts():
         with open(fn_path, "r") as f:
             feature_names = json.load(f)
 
-    X_all = np.load(DATA_DIR / "X.npy")
+    X_all = np.load(DATA_DIR / "X_train.npy")
     rng = np.random.default_rng(42)
     idx = rng.choice(len(X_all), size=min(600, len(X_all)), replace=False)
     X_bg = X_all[idx]

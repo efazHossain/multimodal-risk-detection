@@ -20,7 +20,7 @@ from typing import Tuple
 import joblib
 import numpy as np
 import pandas as pd
-from sentence_transformers import SentenceTransformer
+from sklearn.model_selection import train_test_split
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.pipeline import Pipeline
@@ -117,14 +117,14 @@ def build_preprocessor(X_struct: pd.DataFrame) -> ColumnTransformer:
     return preprocessor
 
 
-def get_structured_feature_names(preprocessor: ColumnTransformer) -> list[str]:
-    """
-    Return human-readable feature names from the fitted ColumnTransformer.
-    """
-    try:
-        return preprocessor.get_feature_names_out().tolist()
-    except Exception:
-        return [f"structured_feature_{i}" for i in range(preprocessor.transformers_.shape[0])]
+def split_rows(y):
+    return train_test_split(np.arange(len(y)), test_size=0.2, random_state=42, stratify=y)
+
+
+def fit_training_rows(frame, train):
+    prep = build_preprocessor(frame.iloc[train])
+    prep.fit(frame.iloc[train])
+    return prep
 
 
 def build_features(input_path: Path = DEFAULT_INPUT) -> tuple[np.ndarray, np.ndarray, list[str]]:
@@ -141,15 +141,23 @@ def build_features(input_path: Path = DEFAULT_INPUT) -> tuple[np.ndarray, np.nda
 
     df = pd.read_csv(input_path)
     df = clean_telco_data(df)
-    df = add_support_notes(df)
+    if "customerID" in df and df["customerID"].duplicated().any():
+        raise ValueError("Expected one record per customer before splitting")
+    df = add_support_notes(df, overwrite=True)
 
     notes_output = PROCESSED_DIR / "churn_with_notes.csv"
     df.to_csv(notes_output, index=False)
 
     X_struct, y, support_notes = split_features_target(df)
 
-    preprocessor = build_preprocessor(X_struct)
-    X_struct_processed = preprocessor.fit_transform(X_struct)
+    train, test = split_rows(y)
+    preprocessor = fit_training_rows(X_struct, train)
+    X_struct_processed = preprocessor.transform(X_struct)
+    np.save(PROCESSED_DIR / "train_index.npy", train)
+    np.save(PROCESSED_DIR / "test_index.npy", test)
+    np.save(PROCESSED_DIR / "X_struct.npy", X_struct_processed)
+
+    from sentence_transformers import SentenceTransformer
 
     text_model = SentenceTransformer(TEXT_MODEL_NAME)
     X_text = text_model.encode(

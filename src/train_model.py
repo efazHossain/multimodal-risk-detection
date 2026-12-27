@@ -28,7 +28,7 @@ from sklearn.metrics import (
     recall_score,
     roc_auc_score,
 )
-from sklearn.model_selection import train_test_split
+from sklearn.base import clone
 from xgboost import XGBClassifier
 
 from make_features import DEFAULT_INPUT, build_features
@@ -40,24 +40,6 @@ MODELS_DIR = ROOT_DIR / "models"
 REPORTS_DIR = ROOT_DIR / "reports"
 
 RANDOM_STATE = 42
-
-
-def load_or_create_features(input_path: Path) -> tuple[np.ndarray, np.ndarray]:
-    """
-    Load X/y if they exist. Otherwise, build them from the raw dataset.
-    """
-    x_path = PROCESSED_DIR / "X.npy"
-    y_path = PROCESSED_DIR / "y.npy"
-
-    if x_path.exists() and y_path.exists():
-        print("Loading existing processed features...")
-        X = np.load(x_path)
-        y = np.load(y_path)
-    else:
-        print("Processed features not found. Building features first...")
-        X, y, _ = build_features(input_path)
-
-    return X, y
 
 
 def evaluate_predictions(y_true: np.ndarray, y_prob: np.ndarray, threshold: float = 0.5) -> dict:
@@ -85,13 +67,11 @@ def train_models(X: np.ndarray, y: np.ndarray) -> dict:
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
     PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
 
-    X_train, X_test, y_train, y_test = train_test_split(
-        X,
-        y,
-        test_size=0.2,
-        random_state=RANDOM_STATE,
-        stratify=y,
-    )
+    train = np.load(PROCESSED_DIR / "train_index.npy")
+    test = np.load(PROCESSED_DIR / "test_index.npy")
+    structured = np.load(PROCESSED_DIR / "X_struct.npy")
+    X_train, X_test, y_train, y_test = X[train], X[test], y[train], y[test]
+    np.save(PROCESSED_DIR / "X_test_struct.npy", structured[test])
 
     np.save(PROCESSED_DIR / "X_train.npy", X_train)
     np.save(PROCESSED_DIR / "X_test.npy", X_test)
@@ -115,6 +95,10 @@ def train_models(X: np.ndarray, y: np.ndarray) -> dict:
         eval_metric="logloss",
         random_state=RANDOM_STATE,
     )
+
+    for name, estimator in [("logreg", logreg), ("xgb", xgb)]:
+        baseline = clone(estimator).fit(structured[train], y_train)
+        joblib.dump(baseline, MODELS_DIR / f"model_{name}_struct.joblib")
 
     print("Training Logistic Regression...")
     logreg.fit(X_train, y_train)
@@ -146,7 +130,7 @@ def train_models(X: np.ndarray, y: np.ndarray) -> dict:
 
 
 def main(input_path: Path) -> None:
-    X, y = load_or_create_features(input_path)
+    X, y, _ = build_features(input_path)
     train_models(X, y)
 
 
